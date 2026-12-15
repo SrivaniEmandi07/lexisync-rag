@@ -1,0 +1,16 @@
+# Secrets
+.env
+backend/.env
+
+# Python environments and cache
+venv/
+backend/venv/
+__pycache__/
+*.py[cod]
+
+# Generated local indexes
+backend/storage/
+
+# Next.js (for Phase 3)
+frontend/.next/
+frontend/node_modules/

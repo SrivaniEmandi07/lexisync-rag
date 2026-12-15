@@ -1,0 +1,20 @@
+[
+  {
+    "lecture_title": "NPTEL Biomedical Signal Processing - Lecture 04",
+    "start_time": "04:15",
+    "end_time": "05:30",
+    "text": "When we analyze raw EEG rhythms, we split the spectrum into canonical bands. Delta is 0.5 to 4 Hz, Theta is 4 to 8 Hz, Alpha is 8 to 13 Hz, and the Beta band strictly spans 13 to 30 Hz, which is associated with active motor planning and focus."
+  },
+  {
+    "lecture_title": "NPTEL Biomedical Signal Processing - Lecture 04",
+    "start_time": "14:20",
+    "end_time": "15:45",
+    "text": "Why do we use Welch's method instead of a single FFT? Because a raw periodogram is an inconsistent estimator\u2014its variance does not drop to zero as N grows. Averaging windowed segments trades off frequency resolution for a clean, low-variance spectral estimate."
+  },
+  {
+    "lecture_title": "NPTEL Biomedical Signal Processing - Lecture 04",
+    "start_time": "22:10",
+    "end_time": "23:15",
+    "text": "Before computing Welch PSD, remember you must first understand the Discrete Fourier Transform and windowing leakage, otherwise spectral sidelobes from 50 Hz mains noise will bleed into your Beta band power."
+  }
+]
