@@ -5,13 +5,22 @@ import chromadb
 import numpy as np
 from sentence_transformers import CrossEncoder, SentenceTransformer
 
-from ingest import (
-    BM25_PATH,
-    CHROMA_DIR,
-    COLLECTION_NAME,
-    EMBED_MODEL_NAME,
-    tokenize,
-)
+try:
+    from ingest import (
+        BM25_PATH,
+        CHROMA_DIR,
+        COLLECTION_NAME,
+        EMBED_MODEL_NAME,
+        tokenize,
+    )
+except ImportError:
+    from src.ingest import (
+        BM25_PATH,
+        CHROMA_DIR,
+        COLLECTION_NAME,
+        EMBED_MODEL_NAME,
+        tokenize,
+    )
 
 RERANKER_MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
