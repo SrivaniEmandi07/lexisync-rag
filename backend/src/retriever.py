@@ -39,6 +39,16 @@ class HybridRetriever:
         self.chunks: List[Dict] = payload["chunks"]
         self.chunk_map: Dict[str, Dict] = {c["chunk_id"]: c for c in self.chunks}
 
+    def reload(self) -> None:
+        self.client = chromadb.PersistentClient(path=str(CHROMA_DIR))
+        self.collection = self.client.get_collection(COLLECTION_NAME)
+
+        with open(BM25_PATH, "rb") as f:
+            payload = pickle.load(f)
+        self.bm25 = payload["bm25"]
+        self.chunks = payload["chunks"]
+        self.chunk_map = {c["chunk_id"]: c for c in self.chunks}
+        
     def _dense_search(self, query: str, n_results: int = 15) -> List[str]:
         query_emb = self.embedder.encode([query], normalize_embeddings=True).tolist()
         k = min(n_results, len(self.chunks))

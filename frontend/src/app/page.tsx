@@ -119,7 +119,17 @@ export default function Home() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [activeSection, setActiveSection] = useState("answer");
   const [connected, setConnected] = useState<boolean | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadModality, setUploadModality] = useState<Modality>("slide");
+  const [uploading, setUploading] = useState(false);
+  const [uploadMsg, setUploadMsg] = useState<string | null>(null);
 
+  const acceptByModality: Record<Modality, string> = {
+    slide: ".pdf",
+    transcript: ".json",
+    spec: ".md",
+  };
   const inputRef = useRef<HTMLInputElement>(null);
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -180,11 +190,42 @@ export default function Home() {
   }
 
   function resetToHome() {
-  setResult(null);
-  setQuestion("");
-  setError(null);
-  setHistoryOpen(false);
-  setActiveSection("answer");
+    setResult(null);
+    setQuestion("");
+    setError(null);
+    setHistoryOpen(false);
+    setActiveSection("answer");
+  }
+
+  async function handleUpload(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!uploadFile) return;
+
+    setUploading(true);
+    setUploadMsg(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", uploadFile);
+      formData.append("modality", uploadModality);
+
+      const res = await fetch(`${apiUrl}/ingest`, {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `Upload failed (${res.status})`);
+      }
+
+      const data = await res.json();
+      setUploadMsg(`Indexed ${data.chunks_indexed} total chunks (added ${data.source_id}).`);
+      setUploadFile(null);
+    } catch (err) {
+      setUploadMsg(err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setUploading(false);
+    }
   }
 
   const navItems = [
@@ -196,8 +237,8 @@ export default function Home() {
 
   const uniqueSources = result
     ? Array.from(
-        new Map(result.citations.map((c) => [`${c.modality}:${c.source_id}`, c])).values()
-      )
+      new Map(result.citations.map((c) => [`${c.modality}:${c.source_id}`, c])).values()
+    )
     : [];
 
   return (
@@ -211,7 +252,7 @@ export default function Home() {
             type="button"
             onClick={resetToHome}
             className="flex shrink-0 cursor-pointer items-baseline gap-2.5 text-left transition hover:opacity-80"
-            >
+          >
             <span className="font-serif text-xl font-semibold tracking-tight text-white">
               LexiSync
             </span>
@@ -256,48 +297,61 @@ export default function Home() {
             </div>
           </form>
 
-          <div className="relative flex shrink-0 items-center gap-4 text-xs text-slate-400">
+          <div className="relative flex shrink-0 items-center gap-2.5 text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setUploadMsg(null);
+                setUploadFile(null);
+                setUploadOpen(true);
+              }}
+              className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-400/10 px-3 py-1.5 font-medium text-sky-200 transition hover:bg-sky-400/20"
+            >
+              <span>+</span> Upload
+            </button>
+
             <button
               type="button"
               onClick={() => setHistoryOpen((open) => !open)}
-              className="transition hover:text-slate-100"
+              className="cursor-pointer rounded-lg border border-slate-700/80 bg-slate-900/70 px-3 py-1.5 font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
             >
-              History
+              History{history.length > 0 ? ` (${history.length})` : ""}
             </button>
+
             <a
               href={`${apiUrl}/docs`}
               target="_blank"
               rel="noreferrer"
-              className="hidden transition hover:text-slate-100 sm:inline"
+              className="hidden rounded-lg border border-slate-700/80 bg-slate-900/70 px-3 py-1.5 font-medium text-slate-300 transition hover:border-slate-500 hover:text-white sm:inline-block"
             >
               API Docs
             </a>
-            <span className="hidden items-center gap-1.5 md:flex">
+
+            <span className="hidden items-center gap-1.5 rounded-full border border-slate-700/70 bg-slate-900/60 px-2.5 py-1 text-xs md:flex">
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  connected === null
-                    ? "bg-slate-500"
-                    : connected
-                      ? "bg-emerald-400"
-                      : "bg-rose-400"
-                }`}
+                className={`h-2 w-2 rounded-full ${connected === null
+                  ? "bg-slate-500"
+                  : connected
+                    ? "bg-emerald-400"
+                    : "bg-rose-400"
+                  }`}
               />
-              <span className={connected ? "text-emerald-300/90" : "text-slate-400"}>
-                {connected === null ? "Checking" : connected ? "Connected" : "Offline"}
+              <span className={connected ? "text-emerald-300" : "text-slate-400"}>
+                {connected === null ? "Checking" : connected ? "Live" : "Offline"}
               </span>
             </span>
 
             {historyOpen && (
-              <div className="absolute right-0 top-9 w-72 rounded-lg border border-slate-700/80 bg-[#0f172a] p-2 shadow-xl">
-                <p className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-slate-500">
+              <div className="absolute right-0 top-12 w-80 rounded-xl border border-slate-700/80 bg-[#0f172a] p-2.5 shadow-2xl">
+                <p className="px-2 py-1 font-mono text-[11px] uppercase tracking-wider text-slate-400">
                   Recent Queries
                 </p>
                 {history.length === 0 ? (
-                  <p className="px-2 py-2 text-xs text-slate-500">
+                  <p className="px-2 py-2.5 text-sm text-slate-500">
                     No queries yet in this session.
                   </p>
                 ) : (
-                  <ul className="mt-1 space-y-0.5">
+                  <ul className="mt-1 space-y-1">
                     {history.map((item) => (
                       <li key={item.question}>
                         <button
@@ -307,7 +361,7 @@ export default function Home() {
                             setResult(item);
                             setHistoryOpen(false);
                           }}
-                          className="w-full truncate rounded px-2 py-1.5 text-left text-xs text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                          className="w-full cursor-pointer truncate rounded-lg px-2.5 py-2 text-left text-sm text-slate-200 transition hover:bg-slate-800 hover:text-white"
                         >
                           {item.question}
                         </button>
@@ -371,11 +425,10 @@ export default function Home() {
               {/* Subtle Status Badges */}
               <div className="mt-4 flex flex-wrap items-center gap-2 border-b border-slate-800/80 pb-6 text-xs">
                 <span
-                  className={`rounded px-2.5 py-1 font-medium ${
-                    result.conflicts.length > 0
-                      ? "bg-amber-400/15 text-amber-300"
-                      : "bg-emerald-400/15 text-emerald-300"
-                  }`}
+                  className={`rounded px-2.5 py-1 font-medium ${result.conflicts.length > 0
+                    ? "bg-amber-400/15 text-amber-300"
+                    : "bg-emerald-400/15 text-emerald-300"
+                    }`}
                 >
                   {result.conflicts.length > 0
                     ? `${result.conflicts.length} conflict${result.conflicts.length > 1 ? "s" : ""} identified`
@@ -509,16 +562,14 @@ export default function Home() {
                         <a
                           href={`#${item.id}`}
                           onClick={() => setActiveSection(item.id)}
-                          className={`flex items-center gap-2 transition ${
-                            activeSection === item.id
-                              ? "font-medium text-white"
-                              : "text-slate-400 hover:text-slate-200"
-                          }`}
+                          className={`flex items-center gap-2 transition ${activeSection === item.id
+                            ? "font-medium text-white"
+                            : "text-slate-400 hover:text-slate-200"
+                            }`}
                         >
                           <span
-                            className={`h-1 w-1 rounded-full ${
-                              activeSection === item.id ? "bg-slate-200" : "bg-slate-600"
-                            }`}
+                            className={`h-1 w-1 rounded-full ${activeSection === item.id ? "bg-slate-200" : "bg-slate-600"
+                              }`}
                           />
                           {item.label}
                         </a>
@@ -529,7 +580,7 @@ export default function Home() {
 
                 <div>
                   <h3 className="mb-3 font-mono text-[10px] font-medium uppercase tracking-widest text-slate-500">
-                  Indexed Modalities
+                    Indexed Modalities
                   </h3>
                   <ul className="space-y-3 text-xs">
                     {uniqueSources.map((src) => (
@@ -554,6 +605,80 @@ export default function Home() {
           </div>
         )}
       </div>
+      {uploadOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border border-slate-700/80 bg-[#0f172a] p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="font-serif text-xl font-semibold text-white">
+                Upload Course Material
+              </h2>
+              <button
+                type="button"
+                onClick={() => setUploadOpen(false)}
+                className="cursor-pointer text-sm text-slate-400 transition hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleUpload} className="space-y-4 text-sm">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  Modality
+                </label>
+                <select
+                  value={uploadModality}
+                  onChange={(e) => {
+                    setUploadModality(e.target.value as Modality);
+                    setUploadFile(null);
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100 outline-none focus:border-sky-400"
+                >
+                  <option value="slide">Slide Deck (.pdf)</option>
+                  <option value="transcript">Lecture Transcript (.json)</option>
+                  <option value="spec">Reference Spec (.md)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  File ({acceptByModality[uploadModality]})
+                </label>
+                <input
+                  key={uploadModality}
+                  type="file"
+                  accept={acceptByModality[uploadModality]}
+                  onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 file:mr-3 file:rounded file:border-0 file:bg-slate-800 file:px-2.5 file:py-1 file:text-slate-100"
+                />
+              </div>
+
+              {uploadMsg && (
+                <p className="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2 text-xs text-slate-200">
+                  {uploadMsg}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setUploadOpen(false)}
+                  className="cursor-pointer rounded-lg border border-slate-700 px-4 py-2 text-slate-300 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!uploadFile || uploading}
+                  className="cursor-pointer rounded-lg bg-sky-400 px-4 py-2 font-semibold text-slate-950 transition hover:bg-sky-300 disabled:opacity-40"
+                >
+                  {uploading ? "Indexing..." : "Index File"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

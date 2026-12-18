@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Dict, List
 
 import chromadb
-import fitz
+import pymupdf
 from rank_bm25 import BM25Okapi
 from sentence_transformers import SentenceTransformer
 
@@ -29,7 +29,7 @@ def parse_slides(slides_dir: Path) -> List[Dict]:
         return chunks
 
     for pdf_path in sorted(slides_dir.glob("*.pdf")):
-        doc = fitz.open(pdf_path)
+        doc = pymupdf.open(pdf_path)
         for page_idx, page in enumerate(doc, start=1):
             text = page.get_text("text").strip()
             if not text:
@@ -102,7 +102,7 @@ def parse_specs(specs_dir: Path) -> List[Dict]:
     return chunks
 
 
-def run_ingestion() -> int:
+def run_ingestion(embedder: SentenceTransformer | None = None) -> int:
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     CHROMA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -115,7 +115,9 @@ def run_ingestion() -> int:
     if not chunks:
         raise RuntimeError(f"No documents found inside {DATA_DIR}")
 
-    embedder = SentenceTransformer(EMBED_MODEL_NAME)
+    if embedder is None:
+        embedder = SentenceTransformer(EMBED_MODEL_NAME)
+
     texts = [c["text"] for c in chunks]
     embeddings = embedder.encode(texts, normalize_embeddings=True).tolist()
 
