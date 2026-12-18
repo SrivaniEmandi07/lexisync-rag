@@ -1,10 +1,15 @@
+import json
 import os
+import re
 from contextlib import asynccontextmanager
+from io import BytesIO
 from pathlib import Path
 from typing import Optional
 
+import pymupdf
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from groq import Groq
 from pydantic import BaseModel, Field
 
 from src.ingest import DATA_DIR, run_ingestion
@@ -14,10 +19,13 @@ from src.schemas import QueryResponse
 reconciler: Optional[ConventionReconciler] = None
 
 ALLOWED_EXT = {
-    "slide": ".pdf",
-    "transcript": ".json",
-    "spec": ".md",
+    "slide": {".pdf"},
+    "spec": {".md", ".txt", ".pdf"},
+    "transcript": {".json", ".srt", ".vtt", ".mp3", ".mp4", ".m4a", ".wav"},
 }
+
+AUDIO_EXT = {".mp3", ".mp4", ".m4a", ".wav"}
+SUBTITLE_EXT = {".srt", ".vtt"}
 
 
 @asynccontextmanager
@@ -57,6 +65,113 @@ class QueryRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=500)
     top_k: int = Field(default=5, ge=1, le=10)
 
+def _format_mmss(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    mins, secs = divmod(total, 60)
+    return f"{mins:02d}:{secs:02d}"
+
+
+def _convert_spec_to_md(raw: bytes, ext: str, stem: str) -> str:
+    if ext == ".pdf":
+        doc = pymupdf.open(stream=raw, filetype="pdf")
+        sections = []
+        for idx, page in enumerate(doc, start=1):
+            text = page.get_text("text").strip()
+            if text:
+                sections.append(f"## Page {idx}\n{text}")
+        doc.close()
+        return "\n\n".join(sections)
+
+    text = raw.decode("utf-8", errors="ignore").strip()
+    if ext == ".txt" and not text.startswith("#"):
+        return f"## {stem.replace('_', ' ')}\n{text}"
+    return text
+
+
+def _parse_subtitles_to_segments(raw_text: str, lecture_title: str) -> list[dict]:
+    # Strip optional WEBVTT header and split on blank lines
+    cleaned = re.sub(r"^WEBVTT.*?\n\s*\n", "", raw_text.strip(), flags=re.DOTALL)
+    blocks = re.split(r"\n\s*\n", cleaned)
+    segments = []
+    time_pattern = re.compile(
+        r"(\d{1,2}:)?(\d{2}:\d{2})[.,]\d{3}\s*-->\s*(\d{1,2}:)?(\d{2}:\d{2})[.,]\d{3}"
+    )
+
+    for block in blocks:
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        match = None
+        time_idx = -1
+        for i, line in enumerate(lines):
+            match = time_pattern.search(line)
+            if match:
+                time_idx = i
+                break
+        if not match:
+            continue
+
+        start = (match.group(1) or "") + match.group(2)
+        end = (match.group(3) or "") + match.group(4)
+        text = " ".join(lines[time_idx + 1 :]).strip()
+        if text:
+            segments.append(
+                {
+                    "start_time": start,
+                    "end_time": end,
+                    "lecture_title": lecture_title,
+                    "text": text,
+                }
+            )
+    return segments
+
+
+def _transcribe_audio_to_segments(
+    raw: bytes, filename: str, lecture_title: str
+) -> list[dict]:
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise HTTPException(
+            status_code=500,
+            detail="GROQ_API_KEY is not set in the backend environment.",
+        )
+
+    client = Groq(api_key=api_key)
+    transcription = client.audio.transcriptions.create(
+        file=(filename, BytesIO(raw)),
+        model="whisper-large-v3-turbo",
+        response_format="verbose_json",
+    )
+
+    raw_segments = getattr(transcription, "segments", None) or []
+    segments = []
+    for seg in raw_segments:
+        text = (seg.get("text") if isinstance(seg, dict) else getattr(seg, "text", "")).strip()
+        if not text:
+            continue
+        start = seg.get("start") if isinstance(seg, dict) else getattr(seg, "start", 0.0)
+        end = seg.get("end") if isinstance(seg, dict) else getattr(seg, "end", start)
+        segments.append(
+            {
+                "start_time": _format_mmss(float(start)),
+                "end_time": _format_mmss(float(end)),
+                "lecture_title": lecture_title,
+                "text": text,
+            }
+        )
+
+    if not segments:
+        full_text = (getattr(transcription, "text", "") or "").strip()
+        if full_text:
+            segments.append(
+                {
+                    "start_time": "00:00",
+                    "end_time": "",
+                    "lecture_title": lecture_title,
+                    "text": full_text,
+                }
+            )
+    return segments
 
 @app.get("/health")
 def health_check():
@@ -93,26 +208,71 @@ async def ingest_file(
         )
 
     filename = Path(file.filename or "").name
-    expected_ext = ALLOWED_EXT[modality]
-    if not filename.lower().endswith(expected_ext):
+    ext = Path(filename).suffix.lower()
+    stem = Path(filename).stem
+    allowed = sorted(ALLOWED_EXT[modality])
+
+    if ext not in ALLOWED_EXT[modality]:
         raise HTTPException(
             status_code=400,
-            detail=f"{modality} uploads must be a {expected_ext} file.",
+            detail=f"{modality} uploads must be one of: {', '.join(allowed)}",
         )
 
+    raw = await file.read()
     target_dir = DATA_DIR / f"{modality}s"
     target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / filename
-    target_path.write_bytes(await file.read())
 
-    # Rebuild ChromaDB + bm25_index.pkl using the already-loaded embedder
+    if modality == "slide":
+        saved_name = filename
+        (target_dir / saved_name).write_bytes(raw)
+
+    elif modality == "spec":
+        md_text = _convert_spec_to_md(raw, ext, stem)
+        if not md_text.strip():
+            raise HTTPException(status_code=400, detail="No readable text found in spec.")
+        saved_name = f"{stem}.md"
+        (target_dir / saved_name).write_text(md_text, encoding="utf-8")
+
+    else:  # transcript
+        lecture_title = stem.replace("_", " ")
+        if ext == ".json":
+            segments = json.loads(raw.decode("utf-8"))
+            if not isinstance(segments, list):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Transcript JSON must be a list of segment objects.",
+                )
+        elif ext in SUBTITLE_EXT:
+            segments = _parse_subtitles_to_segments(
+                raw.decode("utf-8", errors="ignore"), lecture_title
+            )
+        elif ext in AUDIO_EXT:
+            try:
+                segments = _transcribe_audio_to_segments(raw, filename, lecture_title)
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Groq Whisper transcription failed: {exc}",
+                )
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported transcript format.")
+
+        if not segments:
+            raise HTTPException(status_code=400, detail="No transcript segments extracted.")
+
+        saved_name = f"{stem}.json"
+        (target_dir / saved_name).write_text(
+            json.dumps(segments, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
     total_chunks = run_ingestion(embedder=reconciler.retriever.embedder)
-
-    # Refresh the in-memory retriever so the new file is searchable immediately
     reconciler.retriever.reload()
 
     return {
-        "source_id": filename,
+        "source_id": saved_name,
         "modality": modality,
         "chunks_indexed": total_chunks,
     }

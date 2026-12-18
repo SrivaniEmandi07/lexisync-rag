@@ -79,7 +79,7 @@ function renderInlineAnswer(answer: string, citations: Citation[]) {
     }
 
     if (!part.startsWith("[") || !part.endsWith("]")) {
-      return <span key={idx}>{part}</span>;
+      return <span key={idx}>{renderBoldText(part)}</span>;
     }
 
     const matchIndex = findCitationIndex(citations, part.slice(1, -1));
@@ -110,6 +110,18 @@ function renderInlineAnswer(answer: string, citations: Citation[]) {
   });
 }
 
+function renderBoldText(text: string) {
+  return text.split(/(\*\*.*?\*\*)/g).map((part, idx) =>
+    part.startsWith("**") && part.endsWith("**") ? (
+      <strong key={idx} className="font-semibold text-white">
+        {part.slice(2, -2)}
+      </strong>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  );
+}
+
 export default function Home() {
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
@@ -127,8 +139,8 @@ export default function Home() {
 
   const acceptByModality: Record<Modality, string> = {
     slide: ".pdf",
-    transcript: ".json",
-    spec: ".md",
+    spec: ".pdf",
+    transcript: ".mp3,.mp4,.m4a,.srt",
   };
   const inputRef = useRef<HTMLInputElement>(null);
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -451,6 +463,7 @@ export default function Home() {
                   Grounded Answer
                 </h2>
                 <p className="whitespace-pre-line text-[15px] leading-7 text-slate-200">
+                  {renderBoldText(result.grounded_answer)}
                   {renderInlineAnswer(result.grounded_answer, result.citations)}
                 </p>
               </section>
@@ -634,10 +647,18 @@ export default function Home() {
                   }}
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100 outline-none focus:border-sky-400"
                 >
-                  <option value="slide">Slide Deck (.pdf)</option>
-                  <option value="transcript">Lecture Transcript (.json)</option>
-                  <option value="spec">Reference Spec (.md)</option>
+                  <option value="slide">Lecture Slides (.pdf)</option>
+                  <option value="spec">Reference Spec / Lab Manual (.pdf)</option>
+                  <option value="transcript">Lecture Recording / Subtitles (.mp3, .mp4, ,.m4a, .srt)</option>
                 </select>
+                <p className="mt-1.5 text-xs text-slate-400">
+                  {uploadModality === "slide" &&
+                    "Class presentations and deck exports used for lecture context."}
+                  {uploadModality === "spec" &&
+                    "Official docs, lab manuals, or guidelines treated as authoritative during conflict checks."}
+                  {uploadModality === "transcript" &&
+                    "Audio/video clips or .srt captions, automatically converted into timestamped segments."}
+                </p>
               </div>
 
               <div>
