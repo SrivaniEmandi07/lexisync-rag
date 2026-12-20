@@ -5,6 +5,19 @@ import AmbientBackdrop from "@/components/AmbientBackdrop";
 
 type Modality = "slide" | "transcript" | "spec";
 
+type IndexedDocument = {
+  source_id: string;
+  modality: Modality;
+  size_bytes: number;
+  modified_at: string;
+};
+
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 interface Citation {
   source_id: string;
   modality: Modality;
@@ -136,6 +149,58 @@ export default function Home() {
   const [uploadModality, setUploadModality] = useState<Modality>("slide");
   const [uploading, setUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [isLibraryOpen, setIsLibraryOpen] = useState(false);
+  const [documents, setDocuments] = useState<IndexedDocument[]>([]);
+  const [loadingDocs, setLoadingDocs] = useState(false);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+
+  async function fetchDocuments() {
+    setLoadingDocs(true);
+    setLibraryError(null);
+    try {
+      const res = await fetch(`${apiUrl}/documents`);
+      if (!res.ok) throw new Error(`Failed to load documents (${res.status})`);
+      const data = await res.json();
+      setDocuments(data.documents ?? []);
+    } catch (err) {
+      setLibraryError(
+        err instanceof Error ? err.message : "Could not load library."
+      );
+    } finally {
+      setLoadingDocs(false);
+    }
+  }
+
+  async function handleDeleteDocument(modality: Modality, sourceId: string) {
+    const key = `${modality}:${sourceId}`;
+    setDeletingKey(key);
+    setLibraryError(null);
+    try {
+      const res = await fetch(
+        `${apiUrl}/documents/${modality}/${encodeURIComponent(sourceId)}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail || `Delete failed (${res.status})`);
+      }
+      setDocuments((prev) =>
+        prev.filter((d) => !(d.modality === modality && d.source_id === sourceId))
+      );
+    } catch (err) {
+      setLibraryError(
+        err instanceof Error ? err.message : "Failed to delete file."
+      );
+    } finally {
+      setDeletingKey(null);
+    }
+  }
+
+  function openLibrary() {
+    setIsLibraryOpen(true);
+    void fetchDocuments();
+  }
 
   const acceptByModality: Record<Modality, string> = {
     slide: ".pdf",
@@ -320,6 +385,14 @@ export default function Home() {
               className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-400/10 px-3 py-1.5 font-medium text-sky-200 transition hover:bg-sky-400/20"
             >
               <span>+</span> Upload
+            </button>
+
+            <button
+              type="button"
+              onClick={openLibrary}
+              className="rounded-md border border-slate-700/80 bg-slate-800/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 hover:text-white"
+            >
+              Library
             </button>
 
             <button
@@ -697,6 +770,108 @@ export default function Home() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {isLibraryOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[1px]">
+          <div
+            className="flex h-full w-full max-w-md flex-col border-l border-slate-800 bg-slate-950 shadow-2xl"
+            role="dialog"
+            aria-label="Document Library"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Document Library</h2>
+                <p className="text-xs text-slate-400">
+                  {documents.length} indexed {documents.length === 1 ? "file" : "files"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLibraryOpen(false)}
+                className="rounded px-2 py-1 text-xs text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+              {libraryError && (
+                <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                  {libraryError}
+                </div>
+              )}
+
+              {loadingDocs ? (
+                <p className="text-xs text-slate-400">Loading indexed files…</p>
+              ) : documents.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  No files indexed yet. Use <span className="text-slate-200">+ Upload</span> to add slides, specs, or transcripts.
+                </p>
+              ) : (
+                (
+                  [
+                    { key: "slide", label: "Lecture Slides" },
+                    { key: "spec", label: "Reference Specs" },
+                    { key: "transcript", label: "Transcripts" },
+                  ] as const
+                ).map(({ key, label }) => {
+                  const group = documents.filter((d) => d.modality === key);
+                  return (
+                    <div key={key}>
+                      <div className="mb-2 flex items-center justify-between">
+                        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          {label}
+                        </h3>
+                        <span className="font-mono text-[11px] text-slate-500">
+                          {group.length}
+                        </span>
+                      </div>
+
+                      {group.length === 0 ? (
+                        <p className="text-xs text-slate-600">None uploaded</p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {group.map((doc) => {
+                            const itemKey = `${doc.modality}:${doc.source_id}`;
+                            const isDeleting = deletingKey === itemKey;
+                            return (
+                              <li
+                                key={itemKey}
+                                className="flex items-center justify-between gap-3 rounded-md border border-slate-800/90 bg-slate-900/70 px-3 py-2.5"
+                              >
+                                <div className="min-w-0">
+                                  <p
+                                    className="truncate text-xs font-medium text-slate-200"
+                                    title={doc.source_id}
+                                  >
+                                    {doc.source_id}
+                                  </p>
+                                  <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                                    {formatFileSize(doc.size_bytes)}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() =>
+                                    void handleDeleteDocument(doc.modality, doc.source_id)
+                                  }
+                                  className="shrink-0 rounded border border-slate-700/70 px-2 py-1 text-[11px] text-slate-300 transition hover:border-red-500/60 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
+                                >
+                                  {isDeleting ? "Removing…" : "Delete"}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       )}

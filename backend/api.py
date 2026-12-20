@@ -16,6 +16,8 @@ from src.ingest import DATA_DIR, run_ingestion
 from src.reconciler import ConventionReconciler
 from src.schemas import QueryResponse
 
+from datetime import datetime, timezone
+
 reconciler: Optional[ConventionReconciler] = None
 
 ALLOWED_EXT = {
@@ -273,6 +275,58 @@ async def ingest_file(
 
     return {
         "source_id": saved_name,
+        "modality": modality,
+        "chunks_indexed": total_chunks,
+    }
+
+@app.get("/documents")
+async def list_documents():
+    docs = []
+    for modality in ("slide", "spec", "transcript"):
+        folder = DATA_DIR / f"{modality}s"
+        if not folder.exists():
+            continue
+        for file_path in sorted(folder.iterdir()):
+            if not file_path.is_file() or file_path.name.startswith("."):
+                continue
+            stat = file_path.stat()
+            docs.append(
+                {
+                    "source_id": file_path.name,
+                    "modality": modality,
+                    "size_bytes": stat.st_size,
+                    "modified_at": datetime.fromtimestamp(
+                        stat.st_mtime, tz=timezone.utc
+                    ).isoformat(),
+                }
+            )
+    return {"documents": docs, "total": len(docs)}
+
+
+@app.delete("/documents/{modality}/{source_id}")
+async def delete_document(modality: str, source_id: str):
+    if reconciler is None:
+        raise HTTPException(status_code=503, detail="Reconciler is not initialized.")
+
+    if modality not in ALLOWED_EXT:
+        raise HTTPException(
+            status_code=400,
+            detail="Modality must be slide, transcript, or spec.",
+        )
+
+    safe_name = Path(source_id).name
+    target_path = DATA_DIR / f"{modality}s" / safe_name
+
+    if not target_path.exists() or not target_path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found: {safe_name}")
+
+    target_path.unlink()
+
+    total_chunks = run_ingestion(embedder=reconciler.retriever.embedder)
+    reconciler.retriever.reload()
+
+    return {
+        "deleted": safe_name,
         "modality": modality,
         "chunks_indexed": total_chunks,
     }
