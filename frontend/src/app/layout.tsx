@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { DM_Sans, IBM_Plex_Mono, Newsreader } from "next/font/google";
 import "./globals.css";
+import "katex/dist/katex.min.css";
 
 const newsreader = Newsreader({
   subsets: ["latin"],

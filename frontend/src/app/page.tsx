@@ -2,6 +2,9 @@
 
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import AmbientBackdrop from "@/components/AmbientBackdrop";
+import ReactMarkdown from "react-markdown";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
 
 type Modality = "slide" | "transcript" | "spec";
 
@@ -18,6 +21,16 @@ function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatSubjectLabel(slug: string) {
+  return slug
+    .split("-")
+    .map((word) =>
+      word.length <= 3
+        ? word.toUpperCase()
+        : word.charAt(0).toUpperCase() + word.slice(1)
+    )
+    .join(" ");
+}
 interface Citation {
   source_id: string;
   modality: Modality;
@@ -154,12 +167,52 @@ export default function Home() {
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [subjects, setSubjects] = useState<string[]>(["general"]);
+  const [activeSubject, setActiveSubject] = useState<string>("general");
+  const [isNewSubjectOpen, setIsNewSubjectOpen] = useState(false);
+  const [newSubjectName, setNewSubjectName] = useState("");
+
+  async function fetchSubjects() {
+    try {
+      const res = await fetch(`${apiUrl}/subjects`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const list: string[] = data.subjects ?? ["general"];
+      setSubjects((prev) => Array.from(new Set([...prev, ...list])).sort());
+    } catch {
+      // ignore silent refresh failure
+    }
+  }
+
+  useEffect(() => {
+    void fetchSubjects();
+  }, []);
+
+  useEffect(() => {
+    if (isLibraryOpen) void fetchDocuments();
+  }, [activeSubject, isLibraryOpen]);
+
+  function handleAddSubject(e: React.FormEvent) {
+    e.preventDefault();
+    const slug = newSubjectName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    if (!slug) return;
+    setSubjects((prev) => Array.from(new Set([...prev, slug])).sort());
+    setActiveSubject(slug);
+    setNewSubjectName("");
+    setIsNewSubjectOpen(false);
+  }
 
   async function fetchDocuments() {
     setLoadingDocs(true);
     setLibraryError(null);
     try {
-      const res = await fetch(`${apiUrl}/documents`);
+      const res = await fetch(
+        `${apiUrl}/documents?subject=${encodeURIComponent(activeSubject)}`
+      );
       if (!res.ok) throw new Error(`Failed to load documents (${res.status})`);
       const data = await res.json();
       setDocuments(data.documents ?? []);
@@ -239,7 +292,11 @@ export default function Home() {
       const res = await fetch(`${apiUrl}/query`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: trimmed, top_k: 5 }),
+        body: JSON.stringify({
+          question: trimmed,
+          top_k: 5,
+          subject: activeSubject,
+        }),
       });
 
       if (!res.ok) {
@@ -284,6 +341,7 @@ export default function Home() {
       const formData = new FormData();
       formData.append("file", uploadFile);
       formData.append("modality", uploadModality);
+      formData.append("subject", activeSubject === "all" ? "general" : activeSubject);
 
       const res = await fetch(`${apiUrl}/ingest`, {
         method: "POST",
@@ -298,6 +356,7 @@ export default function Home() {
       const data = await res.json();
       setUploadMsg(`Indexed ${data.chunks_indexed} total chunks (added ${data.source_id}).`);
       setUploadFile(null);
+      void fetchSubjects();
     } catch (err) {
       setUploadMsg(err instanceof Error ? err.message : "Upload failed.");
     } finally {
@@ -395,12 +454,39 @@ export default function Home() {
               Library
             </button>
 
+            <div className="flex items-center gap-1.5">
+              <select
+                value={activeSubject}
+                onChange={(e) => setActiveSubject(e.target.value)}
+                className="rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+                aria-label="Active subject"
+              >
+                <option value="all">All Subjects</option>
+                {subjects.map((subj) => (
+                  <option key={subj} value={subj}>
+                    {formatSubjectLabel(subj)}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewSubjectName("");
+                  setIsNewSubjectOpen(true);
+                }}
+                title="Create new subject"
+                className="rounded-md border border-slate-700/80 bg-slate-800/60 px-2 py-1.5 text-xs text-slate-300 transition hover:border-slate-500 hover:text-white"
+              >
+                +
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setHistoryOpen((open) => !open)}
               className="cursor-pointer rounded-lg border border-slate-700/80 bg-slate-900/70 px-3 py-1.5 font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
             >
-              History{history.length > 0 ? ` (${history.length})` : ""}
+              History
             </button>
 
             <a
@@ -532,13 +618,19 @@ export default function Home() {
 
               {/* Grounded Answer */}
               <section id="answer" className="scroll-mt-24 pt-7">
-                <h2 className="mb-3 font-serif text-lg font-medium text-white">
-                  Grounded Answer
-                </h2>
-                <p className="whitespace-pre-line text-[15px] leading-7 text-slate-200">
-                  {renderBoldText(result.grounded_answer)}
-                  {renderInlineAnswer(result.grounded_answer, result.citations)}
-                </p>
+                <section id="answer" className="scroll-mt-24 pt-7">
+                  <h2 className="mb-3 font-serif text-lg font-medium text-white">
+                    Grounded Answer
+                  </h2>
+                  <div className="prose prose-invert max-w-none text-[15px] leading-7 text-slate-200">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkMath]}
+                      rehypePlugins={[rehypeKatex]}
+                    >
+                      {result.grounded_answer}
+                    </ReactMarkdown>
+                  </div>
+                </section>
               </section>
 
               {/* Convention Conflict Callouts */}
@@ -872,6 +964,52 @@ export default function Home() {
                 })
               )}
             </div>
+          </div>
+        </div>
+      )}
+      {isNewSubjectOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setIsNewSubjectOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl border border-slate-800 bg-slate-950 p-5 shadow-2xl"
+            role="dialog"
+            aria-label="New Subject"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-sm font-semibold text-white">New Subject</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Create a separate workspace to isolate documents and queries.
+            </p>
+
+            <form onSubmit={handleAddSubject} className="mt-4 space-y-4">
+              <input
+                type="text"
+                autoFocus
+                value={newSubjectName}
+                onChange={(e) => setNewSubjectName(e.target.value)}
+                placeholder="e.g., DSP, ML, Operating Systems"
+                className="w-full rounded-lg border border-slate-700/80 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsNewSubjectOpen(false)}
+                  className="rounded-lg border border-slate-700/80 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!newSubjectName.trim()}
+                  className="rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-medium text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+                >
+                  Create
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

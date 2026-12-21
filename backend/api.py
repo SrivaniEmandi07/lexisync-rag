@@ -18,6 +18,15 @@ from src.schemas import QueryResponse
 
 from datetime import datetime, timezone
 
+from src.subjects import (
+    DEFAULT_SUBJECT,
+    get_doc_subject,
+    load_subject_map,
+    normalize_subject,
+    remove_doc_subject,
+    set_doc_subject,
+)
+
 reconciler: Optional[ConventionReconciler] = None
 
 ALLOWED_EXT = {
@@ -66,6 +75,7 @@ app.add_middleware(
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=500)
     top_k: int = Field(default=5, ge=1, le=10)
+    subject: Optional[str] = None
 
 def _format_mmss(seconds: float) -> str:
     total = max(0, int(round(seconds)))
@@ -190,7 +200,16 @@ def run_query(payload: QueryRequest):
         raise HTTPException(status_code=503, detail="Reconciler is not initialized.")
 
     try:
-        return reconciler.query(payload.question, top_k=payload.top_k)
+        active_subject = (
+            normalize_subject(payload.subject)
+            if payload.subject and payload.subject.lower() != "all"
+            else None
+        )
+        return reconciler.query(
+            payload.question,
+            top_k=payload.top_k,
+            subject=active_subject,
+        )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"LLM reconciliation failed: {exc}")
 
@@ -199,6 +218,7 @@ def run_query(payload: QueryRequest):
 async def ingest_file(
     file: UploadFile = File(...),
     modality: str = Form("slide"),
+    subject: str = Form(DEFAULT_SUBJECT),
 ):
     if reconciler is None:
         raise HTTPException(status_code=503, detail="Reconciler is not initialized.")
@@ -270,6 +290,7 @@ async def ingest_file(
             encoding="utf-8",
         )
 
+    assigned_subject = set_doc_subject(modality, saved_name, subject)
     total_chunks = run_ingestion(embedder=reconciler.retriever.embedder)
     reconciler.retriever.reload()
 
@@ -277,10 +298,25 @@ async def ingest_file(
         "source_id": saved_name,
         "modality": modality,
         "chunks_indexed": total_chunks,
+        "subject": assigned_subject,
     }
 
+@app.get("/subjects")
+async def list_subjects():
+    subject_map = load_subject_map()
+    subjects = {DEFAULT_SUBJECT}
+    for subj in subject_map.values():
+        subjects.add(subj)
+    return {"subjects": sorted(subjects)}
+
 @app.get("/documents")
-async def list_documents():
+async def list_documents(subject: Optional[str] = None):
+    subject_map = load_subject_map()
+    filter_subj = (
+        normalize_subject(subject)
+        if subject and subject.lower() != "all"
+        else None
+    )
     docs = []
     for modality in ("slide", "spec", "transcript"):
         folder = DATA_DIR / f"{modality}s"
@@ -289,11 +325,15 @@ async def list_documents():
         for file_path in sorted(folder.iterdir()):
             if not file_path.is_file() or file_path.name.startswith("."):
                 continue
+            doc_subject = get_doc_subject(modality, file_path.name, subject_map)
+            if filter_subj and doc_subject != filter_subj:
+                continue
             stat = file_path.stat()
             docs.append(
                 {
                     "source_id": file_path.name,
                     "modality": modality,
+                    "subject": doc_subject,
                     "size_bytes": stat.st_size,
                     "modified_at": datetime.fromtimestamp(
                         stat.st_mtime, tz=timezone.utc
@@ -301,7 +341,6 @@ async def list_documents():
                 }
             )
     return {"documents": docs, "total": len(docs)}
-
 
 @app.delete("/documents/{modality}/{source_id}")
 async def delete_document(modality: str, source_id: str):
@@ -321,6 +360,7 @@ async def delete_document(modality: str, source_id: str):
         raise HTTPException(status_code=404, detail=f"File not found: {safe_name}")
 
     target_path.unlink()
+    remove_doc_subject(modality, safe_name)
 
     total_chunks = run_ingestion(embedder=reconciler.retriever.embedder)
     reconciler.retriever.reload()

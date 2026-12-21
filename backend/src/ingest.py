@@ -8,6 +8,7 @@ import chromadb
 import pymupdf
 from rank_bm25 import BM25Okapi
 from sentence_transformers import SentenceTransformer
+from src.subjects import get_doc_subject, load_subject_map
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = BACKEND_DIR / "data"
@@ -115,6 +116,10 @@ def run_ingestion(embedder: SentenceTransformer | None = None) -> int:
     if not chunks:
         raise RuntimeError(f"No documents found inside {DATA_DIR}")
 
+    subject_map = load_subject_map()
+    for c in chunks:
+        c["subject"] = get_doc_subject(c["modality"], c["source_id"], subject_map)
+
     if embedder is None:
         embedder = SentenceTransformer(EMBED_MODEL_NAME)
 
@@ -141,6 +146,7 @@ def run_ingestion(embedder: SentenceTransformer | None = None) -> int:
                 "modality": c["modality"],
                 "title": c["title"],
                 "location": c["location"],
+                "subject": c["subject"],
             }
             for c in chunks
         ],
