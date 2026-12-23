@@ -185,8 +185,6 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<QueryResponse | null>(null);
-  const [history, setHistory] = useState<QueryResponse[]>([]);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [activeSection, setActiveSection] = useState("answer");
   const [connected, setConnected] = useState<boolean | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -411,7 +409,7 @@ export default function Home() {
 
     setLoading(true);
     setError(null);
-    setHistoryOpen(false);
+    
 
     try {
       const res = await fetch(`${apiUrl}/query`, {
@@ -471,10 +469,7 @@ export default function Home() {
       setActiveChatId(targetChatId);
       setQuestion(""); // clears the input bar
       setActiveSection("answer");
-      setHistory((prev) => {
-        const filtered = prev.filter((item) => item.question !== data.question);
-        return [data, ...filtered].slice(0, 6);
-      });
+     
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reach backend API.");
     } finally {
@@ -491,7 +486,6 @@ export default function Home() {
     setResult(null);
     setQuestion("");
     setError(null);
-    setHistoryOpen(false);
     setActiveSection("answer");
   }
 
