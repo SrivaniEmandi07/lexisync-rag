@@ -12,6 +12,7 @@ try:
         CHROMA_DIR,
         COLLECTION_NAME,
         EMBED_MODEL_NAME,
+        run_ingestion,
         tokenize,
     )
 except ImportError:
@@ -20,6 +21,7 @@ except ImportError:
         CHROMA_DIR,
         COLLECTION_NAME,
         EMBED_MODEL_NAME,
+        run_ingestion,
         tokenize,
     )
 
@@ -51,7 +53,15 @@ def get_embeddings(texts: List[str], normalize: bool = True) -> List[List[float]
 class HybridRetriever:
     def __init__(self):
         self.client = chromadb.PersistentClient(path=str(CHROMA_DIR))
-        self.collection = self.client.get_collection(COLLECTION_NAME)
+        try:
+            self.collection = self.client.get_collection(COLLECTION_NAME)
+        except Exception:
+            run_ingestion()
+            self.client = chromadb.PersistentClient(path=str(CHROMA_DIR))
+            self.collection = self.client.get_collection(COLLECTION_NAME)
+
+        if not BM25_PATH.exists():
+            run_ingestion()
 
         with open(BM25_PATH, "rb") as f:
             payload = pickle.load(f)
