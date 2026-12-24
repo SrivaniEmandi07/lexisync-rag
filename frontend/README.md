@@ -1,30 +1,40 @@
 # LexiSync — Multi-Modal RAG Study Reconciler
 
-LexiSync is a full-stack Retrieval-Augmented Generation (RAG) web application that indexes **lecture slides (PDF), transcripts (JSON with timestamps), and reference specifications (Markdown)** to surface grounded answers and highlight convention discrepancies across sources.
+LexiSync is a full-stack Retrieval-Augmented Generation (RAG) web application that indexes **lecture slides (PDF), timestamped transcripts (JSON), and reference specifications (Markdown)** to return grounded, citation-backed answers and surface convention discrepancies across sources.
 
 **Live Demo:** [lexisync-rag.vercel.app](https://lexisync-rag.vercel.app)  
 **Backend API Docs (Swagger UI):** [lexisync-backend.onrender.com/docs](https://lexisync-backend.onrender.com/docs)
 
-> **Note for reviewers:** The backend runs on Render's free tier and spins down after inactivity. The first query after a pause may take ~30–50 seconds to wake up; subsequent queries respond quickly.
+> **Note for reviewers:** The backend runs on Render's free tier and spins down after inactivity. The first request after a pause may take ~30–50 seconds to wake up; subsequent queries respond quickly.
+
+---
+
+## Screenshots
+
+| Home & Query Interface | Grounded Answer & Citations |
+| :---: | :---: |
+| ![LexiSync Home](docs/home.png) | ![LexiSync Answer](docs/answer.png) |
+
+*(Replace `home.png` and `answer.png` with the exact filenames in your `docs/` folder.)*
 
 ---
 
 ## Try It Out
 
-Once the app loads, try asking questions against the pre-indexed signal processing corpus:
+Once the app loads, try these queries against the pre-indexed signal processing corpus:
 - *"How is Welch's PSD normalized and what overlap should I use?"*
 - *"EEG Beta band frequency bounds"*
 - *"How is the DFT forward transform scaled?"*
 
 ---
 
-## Key Features
+## What Makes It Stand Out
 
-- **Multi-Modal Ingestion (`backend/src/ingest.py`):** Parses PDF slide decks page-by-page (`PyMuPDF`), timestamped JSON lecture transcripts, and Markdown specification docs split by `##` sections with subject tagging.
-- **Hybrid Search + Reciprocal Rank Fusion (`backend/src/retriever.py`):** Combines dense semantic vector search (**ChromaDB**, cosine similarity) with sparse keyword search (**BM25Okapi**), fused via **Reciprocal Rank Fusion (RRF, `k=60`)**.
-- **Grounded Answers with Inline Citations:** Enforces inline citation markers (`[1]`, `[2]`, …) tied to retrieved source chunks and supports LaTeX math formatting.
-- **Graceful Degradation:** Wraps dense vector queries in a `try/except` fallback so the app silently falls back to BM25 retrieval instead of failing if the external embedding API is rate-limited or unreachable.
-- **Production-Conscious Free-Tier Deployment:** Pre-built ChromaDB and BM25 indexes (`backend/storage/`) are committed to the repo to avoid heavy startup ingestion, and local `sentence-transformers`/`torch` dependencies were replaced with REST API calls to stay comfortably within Render's 512 MB RAM limit.
+- **Hybrid Search + Reciprocal Rank Fusion:** Combines dense semantic vector search (**ChromaDB**, cosine similarity) with sparse keyword matching (**BM25Okapi**), merged with **Reciprocal Rank Fusion (`k=60`)** for stronger precision across both technical terms and natural-language questions.
+- **Multi-Modal Ingestion Pipeline:** Parses PDF slide decks page-by-page (`PyMuPDF`), timestamped JSON lecture transcripts, and Markdown specification docs split by `##` sections with subject tagging.
+- **Strict Grounding & Inline Citations:** Prompts enforce inline citation markers (`[1]`, `[2]`, …) mapped directly to retrieved chunks, with LaTeX math formatting support.
+- **Resilient Fallback Design:** Wraps dense vector retrieval in a `try/except` fallback so queries gracefully fall back to BM25 instead of returning a `500` error if the external embedding API is rate-limited or unreachable.
+- **Free-Tier Production Engineering:** Replaced memory-heavy local `sentence-transformers`/`torch` models with lightweight REST calls (`gemini-embedding-001`) to stay comfortably within Render's 512 MB RAM cap, and committed the pre-built `backend/storage/` index to avoid slow or fragile startup ingestion.
 
 ---
 
@@ -56,6 +66,7 @@ FastAPI (Render)
 
 ```text
 lexisync-rag/
+├── docs/                      # App screenshots for README
 ├── backend/
 │   ├── api.py                 # FastAPI app, routes (/health, /subjects, /query), CORS
 │   ├── requirements.txt       # Lightweight production dependencies (no PyTorch)
@@ -80,13 +91,13 @@ python -m venv venv
 pip install -r requirements.txt
 ```
 
-Create `backend/.env` with your API keys:
+Create `backend/.env`:
 ```env
 GEMINI_API_KEY=your_google_ai_studio_key
 GROQ_API_KEY=your_groq_api_key
 ```
 
-Run the backend server:
+Run the server:
 ```bash
 uvicorn api:app --reload --port 8000
 ```
@@ -111,11 +122,11 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ---
 
-## Engineering Challenges Solved
+## Deployment Challenges Solved
 
-- **Eliminated Render OOM Crashes (512 MB RAM):** Removed local `torch` and `sentence-transformers` model loading in favor of lightweight REST calls to `gemini-embedding-001`.
-- **Bypassed Cold-Start Ingestion & API Billing Gates:** Switched away from Hugging Face's router endpoint (which returned `402 Payment Required` on free credits) and committed the pre-built `backend/storage/` index for fast, predictable container boot.
-- **Resolved Cross-Origin Deployment Issues:** Configured FastAPI `CORSMiddleware` for both the production domain (`https://lexisync-rag.vercel.app`) and Vercel preview URLs via `allow_origin_regex`.
+- **Render 512 MB OOM Crashes:** Removed local `torch` and `sentence-transformers` model loading in favor of lightweight REST calls to `gemini-embedding-001`.
+- **Cold-Start Ingestion & Billing Gates:** Replaced the Hugging Face router endpoint (which returned `402 Payment Required` on free credits) and committed the pre-built `backend/storage/` index for fast, predictable container boot.
+- **Cross-Origin Requests in Production:** Configured FastAPI `CORSMiddleware` for both `https://lexisync-rag.vercel.app` and Vercel preview deployments via `allow_origin_regex`.
 
 ---
 
