@@ -13,7 +13,7 @@ LexiSync is a full-stack Retrieval-Augmented Generation (RAG) web application th
 
 | Home & Query Interface | Grounded Answer & Citations |
 | :---: | :---: |
-| ![LexiSync Home](docs/home.png) | ![LexiSync Answer](docs/answer.png) |
+| ![LexiSync Home](docs/empty-state.png) | ![LexiSync Answer](docs/chat-view.png) |
 
 *(Replace `home.png` and `answer.png` with the exact filenames in your `docs/` folder.)*
 
