@@ -25,29 +25,42 @@ except ImportError:
         tokenize,
     )
 
-HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{EMBED_MODEL_NAME}/pipeline/feature-extraction"
 
 
-def get_embeddings(texts: List[str], normalize: bool = True) -> List[List[float]]:
-    """Fetch dense embeddings via Hugging Face Inference API (no local PyTorch)."""
-    token = os.getenv("HF_TOKEN")
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+def get_embeddings(
+    texts: List[str], normalize: bool = True, batch_size: int = 32
+) -> List[List[float]]:
+    """Fetch dense embeddings via Gemini API (no local PyTorch, no 402)."""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise RuntimeError("Missing GEMINI_API_KEY environment variable")
 
-    resp = requests.post(
-        HF_API_URL,
-        headers=headers,
-        json={"inputs": texts, "options": {"wait_for_model": True}},
-        timeout=30,
-    )
-    resp.raise_for_status()
-    arr = np.array(resp.json(), dtype=np.float32)
+    model = "gemini-embedding-001"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents?key={api_key}"
 
-    if normalize:
-        norms = np.linalg.norm(arr, axis=1, keepdims=True)
-        norms[norms == 0] = 1.0
-        arr = arr / norms
+    all_embeddings: List[List[float]] = []
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i : i + batch_size]
+        payload = {
+            "requests": [
+                {"model": f"models/{model}", "content": {"parts": [{"text": t}]}}
+                for t in batch
+            ]
+        }
+        resp = requests.post(url, json=payload, timeout=60)
+        resp.raise_for_status()
+        data = resp.json()
+        batch_vecs = [item["values"] for item in data["embeddings"]]
+        arr = np.array(batch_vecs, dtype=np.float32)
 
-    return arr.tolist()
+        if normalize:
+            norms = np.linalg.norm(arr, axis=1, keepdims=True)
+            norms[norms == 0] = 1.0
+            arr = arr / norms
+
+        all_embeddings.extend(arr.tolist())
+
+    return all_embeddings
 
 
 class HybridRetriever:
@@ -96,13 +109,17 @@ class HybridRetriever:
             k = min(n_results, len(self.chunks))
             where_filter = None
 
-        query_emb = get_embeddings([query], normalize=True)
-        res = self.collection.query(
-            query_embeddings=query_emb,
-            n_results=k,
-            where=where_filter,
-        )
-        return res["ids"][0] if res["ids"] else []
+        try:
+            query_emb = get_embeddings([query], normalize=True)
+            res = self.collection.query(
+                query_embeddings=query_emb,
+                n_results=k,
+                where=where_filter,
+            )
+            return res["ids"][0] if res["ids"] else []
+        except Exception as e:
+            print(f"[WARN] Dense search unavailable, falling back to BM25: {e}")
+            return []
 
     def _bm25_search(
         self, query: str, n_results: int = 15, subject: Optional[str] = None
