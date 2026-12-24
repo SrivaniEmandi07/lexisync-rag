@@ -1,6 +1,6 @@
 # LexiSync — Multi-Modal RAG Study Reconciler
 
-LexiSync is a full-stack Retrieval-Augmented Generation (RAG) web application that indexes **lecture slides (PDF), timestamped transcripts (JSON), and reference specifications (Markdown)** to return grounded, citation-backed answers and surface convention discrepancies across sources.
+LexiSync is a full-stack Retrieval-Augmented Generation (RAG) web application that indexes **lecture slides (`.pdf`), reference specs and lab manuals (`.pdf`), and lecture recordings or subtitles (`.mp3`, `.mp4`, `.m4a`, `.srt`)** to return grounded, citation-backed answers and surface convention discrepancies across sources.
 
 **Live Demo:** [lexisync-rag.vercel.app](https://lexisync-rag.vercel.app)  
 **Backend API Docs (Swagger UI):** [lexisync-backend.onrender.com/docs](https://lexisync-backend.onrender.com/docs)
@@ -15,8 +15,6 @@ LexiSync is a full-stack Retrieval-Augmented Generation (RAG) web application th
 | :---: | :---: |
 | ![LexiSync Home](docs/empty-state.png) | ![LexiSync Answer](docs/chat-view.png) |
 
-*(Replace `home.png` and `answer.png` with the exact filenames in your `docs/` folder.)*
-
 ---
 
 ## Try It Out
@@ -30,8 +28,11 @@ Once the app loads, try these queries against the pre-indexed signal processing 
 
 ## What Makes It Stand Out
 
-- **Hybrid Search + Reciprocal Rank Fusion:** Combines dense semantic vector search (**ChromaDB**, cosine similarity) with sparse keyword matching (**BM25Okapi**), merged with **Reciprocal Rank Fusion (`k=60`)** for stronger precision across both technical terms and natural-language questions.
-- **Multi-Modal Ingestion Pipeline:** Parses PDF slide decks page-by-page (`PyMuPDF`), timestamped JSON lecture transcripts, and Markdown specification docs split by `##` sections with subject tagging.
+- **Multi-Modal Upload & Indexing (`backend/src/ingest.py`):** Supports uploading and indexing course materials across multiple modalities directly from the UI:
+  - **Lecture Slides** (`.pdf`)
+  - **Reference Spec / Lab Manual** (`.pdf`)
+  - **Lecture Recording / Subtitles** (`.mp3`, `.mp4`, `.m4a`, `.srt`)
+- **Hybrid Search + Reciprocal Rank Fusion (`backend/src/retriever.py`):** Combines dense semantic vector search (**ChromaDB**, cosine similarity) with sparse keyword matching (**BM25Okapi**), merged with **Reciprocal Rank Fusion (`k=60`)** for stronger precision across both technical terms and natural-language questions.
 - **Strict Grounding & Inline Citations:** Prompts enforce inline citation markers (`[1]`, `[2]`, …) mapped directly to retrieved chunks, with LaTeX math formatting support.
 - **Resilient Fallback Design:** Wraps dense vector retrieval in a `try/except` fallback so queries gracefully fall back to BM25 instead of returning a `500` error if the external embedding API is rate-limited or unreachable.
 - **Free-Tier Production Engineering:** Replaced memory-heavy local `sentence-transformers`/`torch` models with lightweight REST calls (`gemini-embedding-001`) to stay comfortably within Render's 512 MB RAM cap, and committed the pre-built `backend/storage/` index to avoid slow or fragile startup ingestion.
@@ -67,10 +68,12 @@ FastAPI (Render)
 ```text
 lexisync-rag/
 ├── docs/                      # App screenshots for README
+│   ├── empty-state.png
+│   └── chat-view.png
 ├── backend/
 │   ├── api.py                 # FastAPI app, routes (/health, /subjects, /query), CORS
 │   ├── requirements.txt       # Lightweight production dependencies (no PyTorch)
-│   ├── data/                  # Source slides, transcripts, and Markdown specs
+│   ├── data/                  # Pre-indexed source course materials
 │   ├── storage/               # Pre-built ChromaDB store and bm25_index.pkl
 │   └── src/
 │       ├── ingest.py          # Multi-modal parser & indexer
