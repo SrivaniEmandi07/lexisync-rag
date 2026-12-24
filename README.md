@@ -128,7 +128,7 @@ Open [http://localhost:3000](http://localhost:3000).
 ## Deployment Challenges Solved
 
 - **Render 512 MB OOM Crashes:** Removed local `torch` and `sentence-transformers` model loading in favor of lightweight REST calls to `gemini-embedding-001`.
-- **Cold-Start Ingestion & Billing Gates:** Replaced the Hugging Face router endpoint (which returned `402 Payment Required` on free credits) and committed the pre-built `backend/storage/` index for fast, predictable container boot.
+- **Cold-Start Ingestion & Billing Gates:** Replaced the Hugging Face router endpoint and committed the pre-built `backend/storage/` index for fast, predictable container boot.
 - **Cross-Origin Requests in Production:** Configured FastAPI `CORSMiddleware` for both `https://lexisync-rag.vercel.app` and Vercel preview deployments via `allow_origin_regex`.
 
 ---
