@@ -1,13 +1,15 @@
 import json
+import os
 import pickle
 import re
 from pathlib import Path
 from typing import Dict, List
 
 import chromadb
+import numpy as np
 import pymupdf
+import requests
 from rank_bm25 import BM25Okapi
-from sentence_transformers import SentenceTransformer
 from src.subjects import get_doc_subject, load_subject_map
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -18,10 +20,40 @@ BM25_PATH = STORAGE_DIR / "bm25_index.pkl"
 
 EMBED_MODEL_NAME = "BAAI/bge-small-en-v1.5"
 COLLECTION_NAME = "lexisync_chunks"
+HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{EMBED_MODEL_NAME}/pipeline/feature-extraction"
 
 
 def tokenize(text: str) -> List[str]:
     return re.findall(r"[a-zA-Z0-9_./^+-]+", text.lower())
+
+
+def get_embeddings(
+    texts: List[str], normalize: bool = True, batch_size: int = 32
+) -> List[List[float]]:
+    """Fetch dense embeddings via Hugging Face Inference API (no local PyTorch)."""
+    token = os.getenv("HF_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+    all_embeddings: List[List[float]] = []
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i : i + batch_size]
+        resp = requests.post(
+            HF_API_URL,
+            headers=headers,
+            json={"inputs": batch, "options": {"wait_for_model": True}},
+            timeout=60,
+        )
+        resp.raise_for_status()
+        arr = np.array(resp.json(), dtype=np.float32)
+
+        if normalize:
+            norms = np.linalg.norm(arr, axis=1, keepdims=True)
+            norms[norms == 0] = 1.0
+            arr = arr / norms
+
+        all_embeddings.extend(arr.tolist())
+
+    return all_embeddings
 
 
 def parse_slides(slides_dir: Path) -> List[Dict]:
@@ -103,7 +135,7 @@ def parse_specs(specs_dir: Path) -> List[Dict]:
     return chunks
 
 
-def run_ingestion(embedder: SentenceTransformer | None = None) -> int:
+def run_ingestion(embedder=None) -> int:
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     CHROMA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -120,11 +152,8 @@ def run_ingestion(embedder: SentenceTransformer | None = None) -> int:
     for c in chunks:
         c["subject"] = get_doc_subject(c["modality"], c["source_id"], subject_map)
 
-    if embedder is None:
-        embedder = SentenceTransformer(EMBED_MODEL_NAME)
-
     texts = [c["text"] for c in chunks]
-    embeddings = embedder.encode(texts, normalize_embeddings=True).tolist()
+    embeddings = get_embeddings(texts, normalize=True)
 
     client = chromadb.PersistentClient(path=str(CHROMA_DIR))
     try:

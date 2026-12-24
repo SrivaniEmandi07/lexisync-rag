@@ -1,9 +1,10 @@
+import os
 import pickle
 from typing import Dict, List, Optional
 
 import chromadb
 import numpy as np
-from sentence_transformers import CrossEncoder, SentenceTransformer
+import requests
 
 try:
     from ingest import (
@@ -22,14 +23,33 @@ except ImportError:
         tokenize,
     )
 
-RERANKER_MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{EMBED_MODEL_NAME}/pipeline/feature-extraction"
+
+
+def get_embeddings(texts: List[str], normalize: bool = True) -> List[List[float]]:
+    """Fetch dense embeddings via Hugging Face Inference API (no local PyTorch)."""
+    token = os.getenv("HF_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+    resp = requests.post(
+        HF_API_URL,
+        headers=headers,
+        json={"inputs": texts, "options": {"wait_for_model": True}},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    arr = np.array(resp.json(), dtype=np.float32)
+
+    if normalize:
+        norms = np.linalg.norm(arr, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        arr = arr / norms
+
+    return arr.tolist()
 
 
 class HybridRetriever:
     def __init__(self):
-        self.embedder = SentenceTransformer(EMBED_MODEL_NAME)
-        self.reranker = CrossEncoder(RERANKER_MODEL_NAME)
-
         self.client = chromadb.PersistentClient(path=str(CHROMA_DIR))
         self.collection = self.client.get_collection(COLLECTION_NAME)
 
@@ -66,7 +86,7 @@ class HybridRetriever:
             k = min(n_results, len(self.chunks))
             where_filter = None
 
-        query_emb = self.embedder.encode([query], normalize_embeddings=True).tolist()
+        query_emb = get_embeddings([query], normalize=True)
         res = self.collection.query(
             query_embeddings=query_emb,
             n_results=k,
@@ -97,14 +117,13 @@ class HybridRetriever:
     @staticmethod
     def _reciprocal_rank_fusion(
         dense_ids: List[str], bm25_ids: List[str], k: int = 60
-    ) -> List[str]:
+    ) -> Dict[str, float]:
         rrf_scores: Dict[str, float] = {}
         for rank, cid in enumerate(dense_ids, start=1):
             rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (k + rank)
         for rank, cid in enumerate(bm25_ids, start=1):
             rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (k + rank)
-
-        return sorted(rrf_scores.keys(), key=lambda cid: rrf_scores[cid], reverse=True)
+        return rrf_scores
 
     def retrieve(
         self,
@@ -117,30 +136,18 @@ class HybridRetriever:
         dense_ids = self._dense_search(query, n_results=15, subject=active_subject)
 
         if mode == "dense_only":
-            selected_ids = dense_ids[:top_k]
-            return [self.chunk_map[cid] for cid in selected_ids]
+            return [self.chunk_map[cid] for cid in dense_ids[:top_k]]
 
         bm25_ids = self._bm25_search(query, n_results=15, subject=active_subject)
-        fused_ids = self._reciprocal_rank_fusion(dense_ids, bm25_ids)[:10]
+        rrf_scores = self._reciprocal_rank_fusion(dense_ids, bm25_ids)
+        ranked_ids = sorted(
+            rrf_scores.keys(), key=lambda cid: rrf_scores[cid], reverse=True
+        )[:top_k]
 
-        if not fused_ids:
-            return []
-
-        if mode == "hybrid_only":
-            selected_ids = fused_ids[:top_k]
-            return [self.chunk_map[cid] for cid in selected_ids]
-
-        candidates = [self.chunk_map[cid] for cid in fused_ids]
-        pairs = [(query, c["text"]) for c in candidates]
-        ce_scores = self.reranker.predict(pairs)
-
-        ranked = sorted(
-            zip(candidates, ce_scores), key=lambda item: float(item[1]), reverse=True
-        )
         results = []
-        for chunk, score in ranked[:top_k]:
-            enriched = dict(chunk)
-            enriched["rerank_score"] = round(float(score), 4)
+        for cid in ranked_ids:
+            enriched = dict(self.chunk_map[cid])
+            enriched["rerank_score"] = round(float(rrf_scores[cid]), 4)
             results.append(enriched)
         return results
 

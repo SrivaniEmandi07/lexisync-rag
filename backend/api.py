@@ -291,7 +291,7 @@ async def ingest_file(
         )
 
     assigned_subject = set_doc_subject(modality, saved_name, subject)
-    total_chunks = run_ingestion(embedder=reconciler.retriever.embedder)
+    total_chunks = run_ingestion()
     reconciler.retriever.reload()
 
     return {
@@ -362,7 +362,7 @@ async def delete_document(modality: str, source_id: str):
     target_path.unlink()
     remove_doc_subject(modality, safe_name)
 
-    total_chunks = run_ingestion(embedder=reconciler.retriever.embedder)
+    total_chunks = run_ingestion()
     reconciler.retriever.reload()
 
     return {
